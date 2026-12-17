@@ -36,7 +36,7 @@ MemoryasCode/
 
 ### Setup
 
-Use Python 3.10 or later with `bubblewrap`. For LongMemEval, install Git LFS before cloning.
+Use Python 3.10 or later.
 
 ```bash
 git clone https://github.com/zengaoting/MemoryasCode.git
