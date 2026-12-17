@@ -34,11 +34,9 @@ MemoryasCode/
 └── README.md
 ```
 
-### Environmental Requirements
+### Setup
 
-MaC requires Python 3.10+, Git LFS, and bubblewrap (`bwrap`).
-
-Install the dependencies:
+Use Python 3.10 or later with `bubblewrap`. For LongMemEval, install Git LFS before cloning.
 
 ```bash
 git clone https://github.com/zengaoting/MemoryasCode.git
