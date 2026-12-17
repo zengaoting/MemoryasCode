@@ -36,7 +36,7 @@ MemoryasCode/
 
 ### Setup
 
-Use Python 3.10 or later.
+Use Python 3.11.
 
 ```bash
 git clone https://github.com/zengaoting/MemoryasCode.git
