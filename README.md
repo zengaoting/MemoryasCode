@@ -42,8 +42,8 @@ Use Python 3.10 or later.
 git clone https://github.com/zengaoting/MemoryasCode.git
 cd MemoryasCode
 
-python -m venv .venv
-source .venv/bin/activate
+conda create -n mac python=3.11 -y
+conda activate mac
 pip install -r requirements.txt
 ```
 
