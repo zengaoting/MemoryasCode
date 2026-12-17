@@ -23,30 +23,20 @@ The framework is illustrated below.
 
 ```text
 MemoryasCode/
+├── assets/
 ├── code/
-│   ├── main.py
-│   ├── memory_extractor.py
-│   ├── memory_builder.py
-│   ├── semantic_compiler.py
-│   ├── prompts.py
-│   ├── benchmark.py
-│   ├── retrieval_pipeline.py
-│   ├── program_executor.py
-│   ├── qa_engine.py
-│   ├── evaluator.py
-│   └── llm_client.py
 ├── data/
 │   ├── locomo10.json
 │   └── dataset_LM.json
 ├── prompts/
 ├── .env.example
 ├── requirements.txt
-└── README.md                       # this file
+└── README.md
 ```
 
 ### Environmental Requirements
 
-MaC requires Python 3.10 or later, the packages in `requirements.txt`, and bubblewrap (`bwrap`) for sandbox execution. The LongMemEval dataset requires Git LFS.
+MaC requires Python 3.10+, Git LFS, and bubblewrap (`bwrap`).
 
 Install the dependencies:
 
