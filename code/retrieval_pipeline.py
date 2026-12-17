@@ -217,9 +217,11 @@ def build_answer_context(
             fact = canonical_facts_by_id.get(str(fact_id))
             if isinstance(fact, dict):
                 program_facts.append(dict(fact))
-    if program_facts:
+    # Keep even an empty selection empty. Base routes only guide the planner.
+    multi = benchmark.is_multi_session(bundle.get("question_context", {}).get("category"))
+    if multi or program_facts:
         facts = program_facts
-    if program_source_lines:
+    if multi or program_source_lines:
         source_lines = program_source_lines
     temporal_computations = list(context.get("temporal_computations", [])) if isinstance(context, dict) else []
     lines: list[str] = []

@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .semantic_select import prepare_scores, selection_settings, validate_selection
 from .program_language import ProgramValidationError, validate_program
 from .retrieval_pipeline import build_answer_context, prepare_retrieval_bundle
 from .llm_client import LLMClient
@@ -160,7 +161,10 @@ def deterministic_retrieval_program(category=None) -> str:
     )
 
 
-def planner_prompts(question: str, functions: list[dict], *, category=None, question_date: str = "") -> tuple[str, str]:
+def planner_prompts(
+    question: str, functions: list[dict], *, category=None, question_date: str = "",
+    route_functions: list[dict] | None = None,
+) -> tuple[str, str]:
     """Render the exact reference planner request for the active benchmark."""
     system, user_template, program_template = planner_prompt_templates()
     template = recommended_program_template(category) if benchmark.is_locomo() else program_template
@@ -170,6 +174,9 @@ def planner_prompts(question: str, functions: list[dict], *, category=None, ques
     if benchmark.is_locomo():
         user = user.replace("{{category_search_profile}}", json.dumps(category_search_profile(category), ensure_ascii=False))
     else:
+        if benchmark.is_multi_session(category):
+            user += "\nActual interfaces from all retrieved routes:\n" + json.dumps(route_functions or [], ensure_ascii=False)
+            user += prompts.MULTI_SESSION_PLANNER_GUIDANCE
         user += "\n\n" + _program_guidance(str(category or ""), question_date)
     return system, user
 
@@ -229,6 +236,8 @@ def _planner_fingerprint(system: str, user: str, bundle: dict, sample: dict, mod
         "conversation": sample.get("conversation", {}), "model": model,
         "fallback": prompts.PROGRAM_TEMPLATE, "dataset": benchmark.dataset_key(),
     }
+    if benchmark.is_multi_session(bundle.get("question_context", {}).get("category")):
+        payload["semantic_select"] = selection_settings()
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -264,6 +273,11 @@ def plan_and_execute(
             category=category,
         )
     bundle = dict(candidates.get("retrieval_bundle", {}))
+    if benchmark.is_multi_session(category):
+        # The planner, fallback and worker must agree even for supplied candidates.
+        bundle["question_context"] = {**bundle.get("question_context", {}), "category": category}
+        bundle["question"] = question
+        candidates = {**candidates, "retrieval_bundle": bundle}
     write_json(bundle, trace_path / "retrieval_bundle.json")
     write_json(
         {"schema": "function_index_candidates_v1", "functions": candidates.get("candidate_functions", [])},
@@ -290,9 +304,17 @@ def plan_and_execute(
     )
     if category is None:
         category = candidates.get("category_search_profile", {}).get("category") or bundle.get("question_context", {}).get("category")
+    route_functions = []
+    if benchmark.is_multi_session(category):
+        index = read_json(sample_path / "function_index.json").get("functions", [])
+        wanted = set(bundle.get("final", {}).get("fact_ids", []))
+        route_functions = [
+            _compact_function(item) for item in index
+            if str(item.get("id", "")).removeprefix("fact.") in wanted
+        ]
     planner_system, user = planner_prompts(
         question, candidates.get("candidate_functions", []),
-        category=category, question_date=question_date,
+        category=category, question_date=question_date, route_functions=route_functions,
     )
     planner_fingerprint = _planner_fingerprint(
         planner_system, user, bundle, sample, str(getattr(llm, "model", ""))
@@ -394,7 +416,11 @@ def _run_deterministic_fallback(
 ) -> dict[str, Any]:
     """Execute the fixed baseline instead of abstaining after planner failures."""
 
-    program = deterministic_retrieval_program(candidates.get("category_search_profile", {}).get("category")) + "\n"
+    if benchmark.is_multi_session(bundle.get("question_context", {}).get("category")):
+        program = (f"evidence = memory.select(query={bundle['question']!r}, complete=True)\n"
+                   "result = memory.hydrate(evidence)\n")
+    else:
+        program = deterministic_retrieval_program(candidates.get("category_search_profile", {}).get("category")) + "\n"
     program_path = trace_path / "search_program_deterministic_fallback.py"
     program_path.write_text(program, encoding="utf-8")
     try:
@@ -465,6 +491,9 @@ def run_in_sandbox(
         except ValueError as exc:
             raise ProgramExecutionError(f"{label} must be inside MaC") from exc
     ensure_dir(trace_path)
+    multi = benchmark.is_multi_session((retrieval_bundle or {}).get("question_context", {}).get("category"))
+    if multi:
+        retrieval_bundle = prepare_scores(program, sample_dir, retrieval_bundle, trace_path)
     request_path = trace_path / "sandbox_request.json"
     write_json(
         {
@@ -505,6 +534,8 @@ def run_in_sandbox(
         write_json(payload if isinstance(payload, dict) else {"raw": payload}, trace_path / "sandbox_result.json")
         error = payload.get("error", "sandbox returned invalid payload") if isinstance(payload, dict) else "sandbox returned invalid payload"
         raise ProgramExecutionError(str(error))
+    if multi:
+        validate_selection(read_json(trace_path / "line_execution_trace.json"), payload["result"])
     payload["runtime_seconds"] = runtime
     payload["answer_trace"] = _answer_safe_trace(trace_path, payload.get("result"))
     write_json(payload["answer_trace"], trace_path / "answer_context_manifest.json")

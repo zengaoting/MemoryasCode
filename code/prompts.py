@@ -270,6 +270,43 @@ comprehensions, loops, imports, `key=`, `fields=`, or any unlisted keyword.  Wri
 complete program directly without prose."""
 
 
+MULTI_SESSION_PLANNER_GUIDANCE = """
+Multi-session engineering constraints:
+MANDATORY: final evidence must pass semantic select. select now additionally supports query="natural-language evidence request".
+Use evidence = memory.select(query="the question or a focused subquestion", complete=True)
+then result = memory.hydrate(evidence). You may union multiple select results to retrieve
+all operands/entities. Do NOT union unfiltered base/resolve/match/execute evidence back in.
+The original recall routes and actual interfaces provide planning context. select searches
+all stored facts semantically, including different predicate/topic names. For questions requiring a calculation or cross-event inference, retrieve EACH operand
+with a SEPARATE focused select query and union those filtered results. A single query
+resembling the whole question often omits indirect operands. For age-at-event questions
+retrieve the user's age/birth date AND the other person's age/event date separately;
+for per-item costs retrieve total price AND item quantity; for cashback retrieve the
+transaction amount AND the applicable rate; for arrival/bedtime questions retrieve the
+appointment/event timing AND the offset or sleep-time evidence; for earnings retrieve
+quantity/frequency AND unit price. These are query roles, not invented values.
+For sums/averages across people or objects, cover each person/object group separately.
+Example call shape (use actual question-specific evidence requests):
+a = memory.select(query="first required operand and its entity", complete=True)
+b = memory.select(query="second required operand and its entity", complete=True)
+evidence = memory.union(a, b)
+result = memory.hydrate(evidence)
+For count/list questions, query actual qualifying events/objects; do not retrieve plans
+or generic advice as if they were completed events. Deduplicate repeated event descriptions. Preserve the original
+question's time/person/place constraints. If applying where(), apply it AFTER select(),
+never before a fresh global select() which would discard that filter. Use hard start/end ONLY for an explicitly stated absolute event-date interval. Do not
+invent an exact date range for 'last Thursday', 'past month', 'last week' or 'recently'.
+Preserve relative expressions and source/session timestamps for the answer model.
+Prices, rates, ages, durations and profiles can be needed even when mentioned outside
+an event's date range; never discard those supporting operands using the event-date filter.
+Avoid adding subject="user" when the stored subject may be the user's car, purchase or relative. Do not narrow to one platform if the question asks across platforms.
+Related predicates may describe the same requested relation: an exact predicate hit does not
+prove completeness. Keep different platforms/objects separate; repeated mentions are not events.
+Do not call aggregate(count) for amounts, sums, averages, differences or percentages. It counts
+canonical facts, not quantities in their text. For those questions retrieve every operand and
+hydrate the evidence for the answer model. No arithmetic answer may be invented in the program.
+"""
+
 LONGMEMEVAL_PROGRAM_USER = """Question:
 {{question}}
 
@@ -381,6 +418,30 @@ the same short-answer schema; do not include the ledger or an explanation.
 """.strip()
 
 
+MULTI_SESSION_AUDIT_SYSTEM = """
+You audit exhaustive multi-hop answers against long-term dialogue evidence. Build an
+internal event ledger before answering: one row per distinct qualifying event or item,
+with its dialogue id. Merge repeated descriptions of the same event, but do not discard
+an event merely because it is expressed as winning a trophy, adopting a named pet, or
+another result that satisfies the question. Exclude plans, goals, feelings, advice, and
+topic-neighbor facts unless the question asks for them. A count row requires evidence of
+the completed outcome: merely describing a comeback, final buzzer, celebration, or good
+feeling without stating the result does not add an event. A later "winning was awesome"
+or trophy reference that clearly refers back to the same earlier trophy is one event, not
+another. For two-person questions, verify
+each person separately before taking a union or intersection. For numeric questions, check all operands and the exact operation, including totals versus
+changes, target versus remaining quantities, and individual versus whole-event contributions.
+Count the requested objects or events, never dialogue turns. A single turn can contain
+multiple distinct objects. Verify every named entity and do not substitute a related person,
+place, purchase, budget or planned event. Missing operands make a sum/difference/comparison
+undetermined: return Insufficient information, not a partial result or an invented zero.
+For a count of documented events in an explicitly specified time period, distinguish no
+qualifying events from missing arithmetic operands: if the evidence describes events in
+other periods but none in the requested period, answer 0 (none mentioned in that period).
+Do not count events from other dates. Do not use this zero rule for missing amounts or
+unknown quantities of an identified event.
+Return valid JSON only with the same short-answer schema; do not include the ledger or an explanation.
+""".strip()
 MULTI_HOP_EXHAUSTIVE_USER = """
 Question:
 {question}
@@ -558,12 +619,21 @@ LOCOMO_ANSWER_INSTRUCTIONS = {
 
 LONGMEMEVAL_ANSWER_INSTRUCTIONS = {
     'multi-session': (
-        ' Resolve every requested relation jointly across all relevant sessions. Before answering, build '
-        'an internal ledger with one row per distinct qualifying event or item and its dialogue id. For '
-        'count/list questions, merge repeated descriptions of the same event, but keep distinct completed'
-        ' events. Exclude plans, goals, feelings, advice, and topic-neighbor facts unless asked. For '
-        'multiple people, evaluate each person before the requested union or intersection. Output only '
-        'the answer.'
+        ' Resolve every requested relation jointly across all relevant sessions. Before answering, build an'
+        ' internal ledger with one row per distinct qualifying event or item and its dialogue id. For '
+        'count/list questions, merge repeated descriptions of the same event, but keep distinct completed '
+        'events. Exclude plans, goals, feelings, advice, and topic-neighbor facts unless asked. For '
+        'multiple people, evaluate each person before the requested union or intersection. Match the '
+        'requested counting unit: objects, events, mentions and numeric quantities differ. One dialogue can'
+        ' name multiple objects; repeated maintenance of one object does not create new objects. For '
+        'arithmetic, identify every operand and its source, then compute the requested operation. '
+        'Distinguish current totals, target totals and remaining amounts; compare changes rather than '
+        'absolute totals when growth is requested. Distinguish personal contributions from event-wide '
+        'totals. Verify every named entity and operand. If one required operand or entity is absent, answer'
+        ' Insufficient information, never a partial sum or invented zero. For a count of documented events '
+        'in an explicitly specified period, if the evidence describes events in other periods but none in '
+        'that period, answer 0 (none mentioned in that period); do not count other dates. This does not '
+        'turn missing arithmetic operands or unknown event quantities into zero. Output only the answer.'
     ),
     'temporal-reasoning': (
         ' Match the exact event before resolving time. Use the question date, source session_datetime, '

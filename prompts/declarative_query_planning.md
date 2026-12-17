@@ -158,6 +158,48 @@ evidence = memory.union(memory.union(code, scoped), lexical)
 result = memory.hydrate(evidence)
 ```
 
+### Multi-session planning
+
+For LongMemEval multi-session questions, the planner receives the matching
+function interfaces from all initial retrieval routes, followed by this instruction.
+
+```text
+Multi-session engineering constraints:
+MANDATORY: final evidence must pass semantic select. select now additionally supports query="natural-language evidence request".
+Use evidence = memory.select(query="the question or a focused subquestion", complete=True)
+then result = memory.hydrate(evidence). You may union multiple select results to retrieve
+all operands/entities. Do NOT union unfiltered base/resolve/match/execute evidence back in.
+The original recall routes and actual interfaces provide planning context. select searches
+all stored facts semantically, including different predicate/topic names. For questions requiring a calculation or cross-event inference, retrieve EACH operand
+with a SEPARATE focused select query and union those filtered results. A single query
+resembling the whole question often omits indirect operands. For age-at-event questions
+retrieve the user's age/birth date AND the other person's age/event date separately;
+for per-item costs retrieve total price AND item quantity; for cashback retrieve the
+transaction amount AND the applicable rate; for arrival/bedtime questions retrieve the
+appointment/event timing AND the offset or sleep-time evidence; for earnings retrieve
+quantity/frequency AND unit price. These are query roles, not invented values.
+For sums/averages across people or objects, cover each person/object group separately.
+Example call shape (use actual question-specific evidence requests):
+a = memory.select(query="first required operand and its entity", complete=True)
+b = memory.select(query="second required operand and its entity", complete=True)
+evidence = memory.union(a, b)
+result = memory.hydrate(evidence)
+For count/list questions, query actual qualifying events/objects; do not retrieve plans
+or generic advice as if they were completed events. Deduplicate repeated event descriptions. Preserve the original
+question's time/person/place constraints. If applying where(), apply it AFTER select(),
+never before a fresh global select() which would discard that filter. Use hard start/end ONLY for an explicitly stated absolute event-date interval. Do not
+invent an exact date range for 'last Thursday', 'past month', 'last week' or 'recently'.
+Preserve relative expressions and source/session timestamps for the answer model.
+Prices, rates, ages, durations and profiles can be needed even when mentioned outside
+an event's date range; never discard those supporting operands using the event-date filter.
+Avoid adding subject="user" when the stored subject may be the user's car, purchase or relative. Do not narrow to one platform if the question asks across platforms.
+Related predicates may describe the same requested relation: an exact predicate hit does not
+prove completeness. Keep different platforms/objects separate; repeated mentions are not events.
+Do not call aggregate(count) for amounts, sums, averages, differences or percentages. It counts
+canonical facts, not quantities in their text. For those questions retrieve every operand and
+hydrate the evidence for the answer model. No arithmetic answer may be invented in the program.
+```
+
 ### Appended guidance
 
 ```text

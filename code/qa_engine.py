@@ -26,6 +26,7 @@ from .program_executor import (
     planner_prompt_templates,
     render_evidence_context,
 )
+from .semantic_select import selection_settings
 from .utils import read_json, write_json
 from .prompt_contracts import QUERY_POLICY_VERSION
 from .benchmark import category_id as _category_id, policy_fingerprint, should_skip_qa_category
@@ -41,6 +42,7 @@ from .prompts import (
     ANSWER_SCHEMA_REPAIR_INSTRUCTION,
     MULTI_HOP_VERIFY_INSTRUCTION,
     MULTI_HOP_EXHAUSTIVE_SYSTEM,
+    MULTI_SESSION_AUDIT_SYSTEM,
     MULTI_HOP_EXHAUSTIVE_USER,
     TEMPORAL_AUDIT_SYSTEM,
     TEMPORAL_AUDIT_USER,
@@ -144,7 +146,8 @@ def answer_question(
         "single_hop_revision_applied": False,
         "single_hop_verifier_rejected": False,
     }
-    repair_instructions = (
+    multi = benchmark.is_multi_session(category)
+    repair_instructions = () if multi else (
         ANSWER_REFUSAL_REPAIR_INSTRUCTION,
         ANSWER_REFUSAL_FINAL_REPAIR_INSTRUCTION,
     )
@@ -174,16 +177,17 @@ def answer_question(
         return result
 
     if _should_verify_multi_hop_answer(original_question, result, category):
-        logger.info("  Auditing an exhaustive Category 1 draft once")
+        logger.info("  Auditing a multi-hop or multi-session draft once")
         answer_trace["multi_hop_verification_attempted"] = True
         draft = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
         verify_user = MULTI_HOP_EXHAUSTIVE_USER.format(
             question=original_question, loaded_memory=loaded_memory, draft=draft
         )
-        verified = llm.chat_json(MULTI_HOP_EXHAUSTIVE_SYSTEM, verify_user)
-        if not str(verified.get("answer", "")).strip() or _is_answer_refusal(
-            verified.get("answer", "")
-        ):
+        audit_system = MULTI_SESSION_AUDIT_SYSTEM if multi else MULTI_HOP_EXHAUSTIVE_SYSTEM
+        verified = llm.chat_json(audit_system, verify_user)
+        verified_answer = str(verified.get("answer", "")).strip()
+        # A multi-session audit may reject a partial sum with missing operands.
+        if not verified_answer or (not multi and _is_answer_refusal(verified_answer)):
             logger.info("  Multi-hop verifier returned no concrete answer; retaining the draft")
             answer_trace["multi_hop_verifier_rejected"] = True
             if hasattr(llm, "discard_last_response_usage"):
@@ -359,7 +363,9 @@ def _should_verify_multi_hop_answer(question: str | dict, result: dict | int, ca
     if category is None:
         return False
     del result
-    return _category_id(category) == (1 if benchmark.is_locomo() else "multi-session") and bool(re.search(
+    if not benchmark.is_locomo():
+        return benchmark.is_multi_session(category)
+    return _category_id(category) == 1 and bool(re.search(
         r"\b(?:how many|which|what (?:are|were|kinds|types|places|items|books|games|hobbies|skills|ways|causes|recommendations))\b",
         str(question or ""), re.I,
     ))
@@ -494,6 +500,9 @@ def prediction_fingerprint(
             "".join(planner_prompt_templates()[:2]).encode()
         ).hexdigest(),
     }
+    metadata = sample.get("metadata") if isinstance(sample.get("metadata"), dict) else {}
+    if benchmark.is_multi_session(qa.get("category") or metadata.get("question_type")):
+        payload["semantic_select"] = selection_settings()
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()

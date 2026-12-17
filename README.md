@@ -17,30 +17,115 @@ The framework is illustrated below.
   <em>Figure 1: The overall framework of MaC, consisting of Codified Construction and Declarative Retrieval.</em>
 </p>
 
+The design provides reusable memory computations, complete one-plan retrieval instead of repeated stepwise planning, and per-question execution traces containing generated programs, validation outcomes, repair attempts, fact IDs, and source references.
+
+### Dataset-specific retrieval
+
+LoCoMo uses its benchmark category to choose planner guidance and a recommended
+retrieval skeleton. Multi-hop and open-domain questions recommend concept/session
+expansion; temporal questions recommend session expansion; single-hop questions
+recommend the direct code/lexical union without scope expansion. These are
+recommendations, not mandatory program steps. The deterministic fallback uses
+the same category-specific skeleton after exhausted planning/repair attempts.
+
+LongMemEval provides the planner with the question date and category. For
+**multi-session** questions, MaC uses the fuzzyselect v2 policy. The initial
+routes supply function interfaces for planning. A generated program can issue
+separate `memory.select(query=..., complete=True)` calls for each operand.
+The parent process scores all stored facts for each query with the existing
+Cross-Encoder. After subject and date filtering, a fact qualifies when its score
+is at least `max(MAC_SELECT_FLOOR, best_score - MAC_SELECT_DELTA)`. The defaults
+are `-6.5` and `10`. An explicit event date can exclude an event, while uncertain
+dates and supporting facts remain available for verification.
+
+Only selected fact IDs may reach the final result. Hydration includes the
+corresponding dialogue turns with no neighboring turns. An empty selection
+stays empty. The fallback program uses the original question as its semantic
+query. A second pass audits substantive answers for completeness and arithmetic.
+The other five LongMemEval categories and LoCoMo retain structured selection
+and their existing verification policies. Gold answers and annotated evidence
+are reserved for evaluation.
+
+Dataset-specific planning and answer prompts live in `code/prompts.py`.
+`code/program_executor.py` selects planner guidance and retrieval skeletons;
+`code/qa_engine.py` applies answer instructions, repairs, and audits. Dataset
+selection, category normalization, and policy fingerprints live in
+`code/benchmark.py`. Shared semantic compiler prompts live in
+`code/prompt_contracts.py`. The Markdown files in
+`prompts/` document the runtime prompts; editing Markdown does not alter execution.
+
+### Runtime defaults
+
+| Parameter | LoCoMo | LongMemEval |
+| --- | ---: | ---: |
+| Memory extraction / semantic workers | 4 / 4 | 4 / 4 |
+| Session extraction workers per sample | 2 | 2 |
+| QA / Judge workers | 4 / 12 | 4 / 12 |
+| Global concurrent API requests | 4 | 4 |
+| Maximum extracted facts per session | 64 | 64 |
+| Semantic batch size | 40 | 80 |
+| Semantic request timeout / API attempts | 900 s / 3 | 300 s / 1 |
+| DeepSeek or Qwen request timeout / API attempts | 900 s / 3 | 900 s / 3 |
+| Cross-Encoder batch size / max length | 8 / 512 | 8 / 512 |
+| Code recall / lexical prefilter | 24 / 320 | 24 / 320 (768 for high coverage) |
+| Scope expansion / expansion prefilter | 32 / 96 | 12 / 96 |
+| Keyword recall / hydration window | 32 / 2 | 32 / 0 for multi-session, 2 otherwise |
+| Sandbox wall / CPU / memory limit | 5 s / 5 s / 512 MiB | 5 s / 5 s / 512 MiB |
+
+The reranker is `Qwen/Qwen3-Reranker-0.6B`, loaded from local files by default.
+CUDA defaults to GPU 0, expandable allocation segments are enabled, and tokenizer
+parallelism is disabled. Existing process or `.env` settings take precedence over
+these defaults. `MAC_*` worker settings take precedence over equivalent reference
+`OUR_V1_*` settings; explicit CLI worker arguments take precedence over both.
+`MAC_SEMANTIC_BATCH_SIZE` explicitly overrides the dataset batch size. In
+particular, DeepSeek no longer silently changes LongMemEval's batch size to 40.
+Model names and credentials remain provider configuration, independent of the
+benchmark strategy. An explicitly configured model is not changed by migration.
+
+QA and planner checkpoints include a policy fingerprint. Changes to the
+multi-session thresholds also invalidate the corresponding predictions.
+Use a new output directory for a new experiment. Compatible memory construction
+artifacts can be reused.
+
+`run_config.json` records the effective worker counts, runtime parameters,
+semantic batch size, dataset, model and policy digest without credentials.
+Reference code/behavior alignment does not imply that a fresh API run will
+reproduce historical scores or the five-round Judge mean and standard deviation.
+
+Offline validation uses fixed model responses, with no API calls or model
+downloads. The reference checks compare recorded requests and run
+both datasets through actual bubblewrap execution, generation, Judge evaluation,
+resume, restored SDK operations and deterministic planner fallback. The bubblewrap
+integration check requires the `bwrap` executable. The validation suite is kept
+outside this trimmed distribution.
+
 ## Run the Codes
 
 ### Repo Introduction
 
 ```text
-MaC/
-├── code/                           
-│   ├── main.py                     
-│   ├── memory_extractor.py         
-│   ├── memory_builder.py           
-│   ├── semantic_compiler.py        
-│   ├── prompts.py                  
-│   ├── benchmark.py                
-│   ├── retrieval_pipeline.py       
-│   ├── program_executor.py         
-│   ├── qa_engine.py                
-│   ├── evaluator.py                
-│   └── llm_client.py               
+MemoryasCode/
+├── code/                           # MaC implementation
+│   ├── main.py                     # CLI entry point and pipeline orchestration
+│   ├── memory_extractor.py         # atomic-fact extraction
+│   ├── memory_builder.py           # canonical facts, deduplication, and fact graph
+│   ├── semantic_compiler.py        # executable memory, indexes, and state links
+│   ├── prompts.py                  # dataset-specific planner and answer prompts
+│   ├── benchmark.py                # dataset metadata and policy fingerprints
+│   ├── retrieval_pipeline.py       # code, lexical, graph, and context retrieval
+│   ├── semantic_select.py          # multi-session scoring and evidence checks
+│   ├── multi_time.py               # multi-session event date filtering
+│   ├── program_executor.py         # planner, validator, and sandbox execution
+│   ├── qa_engine.py                # evidence-grounded answer generation
+│   ├── evaluator.py                # F1 and binary LLM-Judge evaluation
+│   └── llm_client.py               # Qwen, DeepSeek, and official OpenAI adapters
 ├── data/
-│   ├── locomo10.json               
-│   └── dataset_LM.json             
-├── prompts/                       
-├── .env.example                   
-├── requirements.txt                
+│   ├── locomo10.json               # LoCoMo input
+│   └── dataset_LM.json             # LongMemEval input
+├── assets/framework.png            # framework figure
+├── prompts/                        # two paper-appendix prompt references
+├── .env.example                    # API credential template
+├── requirements.txt                # Python dependencies
 └── README.md                       # this file
 ```
 
@@ -48,11 +133,13 @@ MaC/
 
 MaC requires Python 3.10 or later and the Python packages in `requirements.txt`: `openai`, `httpx`, `pydantic`, `python-dotenv`, `tqdm`, `nltk`, `regex`, and `sentence-transformers`.
 
-Install the dependencies:
+Install Git LFS for the LongMemEval dataset and bubblewrap for sandbox execution.
+Then clone the repository and install the Python dependencies.
 
 ```bash
-git clone <YOUR_REPOSITORY_URL>
-cd MaC
+git lfs install
+git clone https://github.com/zengaoting/MemoryasCode.git
+cd MemoryasCode
 
 python -m venv .venv
 source .venv/bin/activate
@@ -67,26 +154,12 @@ Copy the example configuration and populate only the variables needed for the se
 cp .env.example .env
 ```
 
-```dotenv
-# Qwen through an OpenAI-compatible endpoint
-QWEN_API_KEY=...
-QWEN_BASE_URL=https://<your-qwen-compatible-endpoint>/v1
-QWEN_MODEL=qwen3.6-27b
-
-# DeepSeek
-DEEPSEEK_API_KEY=...
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-v4-flash
-
-# GPT through the official OpenAI Responses API
-OPENAI_API_KEY=...
-OPENAI_MODEL=gpt-5.6-luna
-
-# Optional binary Judge. Empty JUDGE_* values fall back to DEEPSEEK_*.
-JUDGE_API_KEY=...
-JUDGE_BASE_URL=https://api.deepseek.com
-JUDGE_MODEL=deepseek-v4-flash
-```
+Supply the generation model name through the provider variable below or
+`--model`. For `--judge`, set `JUDGE_API_KEY`, `JUDGE_BASE_URL` and `JUDGE_MODEL`
+as needed. Empty Judge settings inherit their DeepSeek equivalents. Keep
+credentials in the ignored local `.env` file or the process environment.
+Use `LLM_BYPASS_PROXY_HOSTS` for a comma-separated list of hosts that require
+a direct connection.
 
 | `--llm` value | API transport | Configuration |
 | --- | --- | --- |
@@ -121,7 +194,7 @@ python -m code run-all --llm qwen --dataset locomo --judge
 python -m code run-all --llm deepseek --dataset longmemeval --judge
 
 # LoCoMo with an OpenAI model available to your account
-python -m code run-all --llm gpt --model gpt-5.6-sol --dataset locomo --judge
+python -m code run-all --llm gpt --dataset locomo --judge
 ```
 
 The stages can also be run independently:

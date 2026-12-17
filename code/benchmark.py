@@ -45,6 +45,10 @@ def category_id(value):
         return value
 
 
+def is_multi_session(category: object) -> bool:
+    return not is_locomo() and category_id(category) == "multi-session"
+
+
 def should_skip_qa_category(category) -> bool:
     return is_locomo() and category_id(category) == 5
 
@@ -57,7 +61,11 @@ def policy_fingerprint() -> str:
     semantic-build fingerprints remain governed by prompt_contracts.py.
     """
     digest = hashlib.sha256(dataset_key().encode("utf-8"))
-    for name in ("benchmark.py", "prompts.py", "program_executor.py", "qa_engine.py"):
+    modules = ["benchmark.py", "prompts.py", "program_executor.py", "qa_engine.py",
+               "executable_memory.py", "retrieval_pipeline.py"]
+    if not is_locomo():
+        modules.extend(["semantic_select.py", "multi_time.py", "fact_reranker.py"])
+    for name in modules:
         digest.update(name.encode("utf-8"))
         digest.update(Path(__file__).with_name(name).read_bytes())
     return digest.hexdigest()
@@ -80,6 +88,8 @@ def runtime_defaults(provider: str) -> dict[str, str]:
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
         "TOKENIZERS_PARALLELISM": "false",
     }
+    if not is_locomo():
+        settings.update({"MAC_SELECT_FLOOR": "-6.5", "MAC_SELECT_DELTA": "10"})
     if provider in {"deepseek", "qwen"}:
         prefix = provider.upper()
         settings.update({

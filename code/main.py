@@ -1507,10 +1507,17 @@ def main() -> None:
     for command_parser in (p_build, p_backfill, p_qa, p_all, p_eval):
         command_parser.add_argument("--llm", choices=("qwen", "deepseek", "gpt"), default="qwen", help="LLM API adapter")
         command_parser.add_argument("--dataset", choices=("locomo", "longmemeval"), default="longmemeval", help="benchmark dataset")
-        command_parser.add_argument("--model", default=None, help="override the provider's default model name")
+        command_parser.add_argument("--model", default=None, help="set the model name or override its environment variable")
 
     args = parser.parse_args()
-    config = load_config(provider=args.llm, dataset=args.dataset, model=args.model)
+    try:
+        config = load_config(provider=args.llm, dataset=args.dataset, model=args.model)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.command in {"build-memory", "run-qa", "run-all"} and args.llm == "qwen" and not config.base_url:
+        parser.error("Set QWEN_BASE_URL to your OpenAI-compatible endpoint")
+    if getattr(args, "judge", False) and not config.judge_model:
+        parser.error("--judge requires JUDGE_MODEL or DEEPSEEK_MODEL")
 
     if hasattr(args, "data") and args.data:
         config.data_path = args.data

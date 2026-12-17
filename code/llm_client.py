@@ -21,7 +21,6 @@ from openai import OpenAI, APIConnectionError, APIStatusError, APITimeoutError
 
 logger = logging.getLogger(__name__)
 RETRYABLE_STATUS_CODES = {408, 409, 429, 500, 502, 503, 504}
-DEFAULT_PROXY_BYPASS_HOSTS = {"202.120.5.12"}
 DEFAULT_MAX_CONCURRENCY = 1
 DEFAULT_REQUEST_TIMEOUT = 1200.0
 DEFAULT_JUDGE_REQUEST_TIMEOUT = 180.0
@@ -189,7 +188,7 @@ def _extra_proxy_bypass_hosts() -> set[str]:
 def _is_local_or_internal_host(host: str) -> bool:
     if not host:
         return False
-    if host in {"localhost", *DEFAULT_PROXY_BYPASS_HOSTS, *_extra_proxy_bypass_hosts()}:
+    if host == "localhost" or host in _extra_proxy_bypass_hosts():
         return True
     try:
         ip = ipaddress.ip_address(host)

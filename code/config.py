@@ -74,13 +74,13 @@ def _worker_setting(name: str, default: int) -> int:
 
 def _provider_settings(provider: str) -> tuple[str, str, str]:
     if provider == "qwen":
-        return os.getenv("QWEN_API_KEY", ""), os.getenv("QWEN_BASE_URL", "https://api.openai.com/v1"), os.getenv("QWEN_MODEL", "qwen3.6-27b-awq2")
+        return os.getenv("QWEN_API_KEY", ""), os.getenv("QWEN_BASE_URL", ""), os.getenv("QWEN_MODEL", "")
     if provider == "deepseek":
-        return os.getenv("DEEPSEEK_API_KEY", ""), os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"), os.getenv("DEEPSEEK_MODEL", "deepseek-v4-flash")
+        return os.getenv("DEEPSEEK_API_KEY", ""), os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"), os.getenv("DEEPSEEK_MODEL", "")
     if provider == "gpt":
         # The GPT provider always uses the official OpenAI API; it never
         # reads Codex authentication files or CODEX_* environment variables.
-        return os.getenv("OPENAI_API_KEY", ""), "https://api.openai.com/v1", os.getenv("OPENAI_MODEL", "gpt-5.6-luna")
+        return os.getenv("OPENAI_API_KEY", ""), "https://api.openai.com/v1", os.getenv("OPENAI_MODEL", "")
     raise ValueError(f"Unsupported LLM provider: {provider!r}")
 
 
@@ -102,7 +102,7 @@ def load_config(*, provider: str = "qwen", dataset: str = "longmemeval", model: 
         llm_provider=provider, dataset=dataset, api_key=api_key, base_url=base_url, model=selected_model,
         judge_api_key=os.getenv("JUDGE_API_KEY") or os.getenv("DEEPSEEK_API_KEY", ""),
         judge_base_url=os.getenv("JUDGE_BASE_URL") or os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
-        judge_model=os.getenv("JUDGE_MODEL") or os.getenv("DEEPSEEK_MODEL", "deepseek-v4-flash"),
+        judge_model=os.getenv("JUDGE_MODEL") or os.getenv("DEEPSEEK_MODEL", ""),
         data_path=os.getenv("DATA_PATH", str(Path("data") / data_name)),
         output_dir=os.getenv("OUTPUT_DIR", str(Path("outputs") / dataset / provider)),
         build_max_workers=_worker_setting("BUILD_MAX_WORKERS", 4),

@@ -12,6 +12,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterable
 
+from .benchmark import is_multi_session
+from .multi_time import time_decision
+from .semantic_select import select_key
 from .memory_runtime import Evidence, evidence_from_function, latest, merge_evidence
 
 
@@ -273,7 +276,7 @@ class MemorySDK:
         return merge_evidence(_flatten(left) + _flatten(right), rule="union_evidence")
 
     def rank(self, evidence: Evidence | list[Evidence], limit: int = 36) -> list[Evidence]:
-        values = _dedupe_evidence(_flatten(evidence))
+        values = _dedupe_evidence(self._operator_values(evidence))
         question = str(self.retrieval_bundle.get("question", ""))
         scores = []
         for index, item in enumerate(values):
@@ -290,7 +293,7 @@ class MemorySDK:
         context = {
             "fact_ids": fact_ids,
             "facts": [self._facts_by_id[fact_id] for fact_id in fact_ids],
-            "source_lines": self._source_lines(fact_ids),
+            "source_lines": self._source_lines(fact_ids, window=0 if self._is_multi_session() else 2),
         }
         return merge_evidence(values, value=context, rule="hydrate_evidence")
 
@@ -349,7 +352,15 @@ class MemorySDK:
         end: str | None = None,
         complete: bool = False,
         limit: int = 24,
+        query: str | None = None,
     ) -> list[Evidence]:
+        if self._is_multi_session():
+            return self._semantic_select(
+                subject=subject, predicate=predicate, topics=topics, start=start, end=end,
+                complete=complete, limit=limit, query=query,
+            )
+        if query is not None:
+            raise TypeError("select(query=...) is only available for LongMemEval multi-session")
         wanted_topics = {_normalise(value) for value in (topics or []) if _normalise(value)}
         candidates = []
         predicate_matches = []
@@ -392,6 +403,36 @@ class MemorySDK:
         if not complete:
             candidates = candidates[: max(0, int(limit))]
         return self.materialize([str(item.get("fact_id", "")) for item in candidates])
+
+    def _semantic_select(self, **kwargs: Any) -> list[Evidence]:
+        question = self.retrieval_bundle.get("question", "")
+        key = select_key(question, kwargs)
+        config = self.retrieval_bundle.get("semantic_select", {})
+        table = config.get("tables", {}).get(key)
+        if table is None:
+            raise ValueError("Missing prepared semantic select scores")
+        ranked = []
+        for fid, score in table["scores"].items():
+            fact = self._facts_by_id[fid]
+            if kwargs.get("subject") and _normalise(fact.get("subject")) != _normalise(kwargs["subject"]):
+                continue
+            keep, _ = time_decision(fact, question, kwargs.get("start"), kwargs.get("end"))
+            if not keep:
+                continue
+            ranked.append((score, fid))
+        best = max((score for score, _ in ranked), default=float("-inf"))
+        threshold = max(config["floor"], best - config["delta"])
+        kept = sorted(((score, fid) for score, fid in ranked if score >= threshold), key=lambda x: (-x[0], x[1]))
+        if not kwargs.get("complete"):
+            kept = kept[:max(0, int(kwargs.get("limit", 24)))]
+        return [
+            _annotate_evidence(item, semantic_select={
+                "score": table["scores"][item.fact_ids[0]],
+                "threshold": threshold,
+                "query": table["query"],
+            })
+            for item in self.materialize([fid for _, fid in kept])
+        ]
 
     def _source_lines(self, fact_ids: list[str], window: int = 2) -> list[str]:
         wanted: list[tuple[int, int]] = []
@@ -438,9 +479,32 @@ class MemorySDK:
                 )
         return lines
 
+    def _is_multi_session(self) -> bool:
+        return is_multi_session(self.retrieval_bundle.get("question_context", {}).get("category"))
+
+    def _operator_values(self, evidence: Evidence | list[Evidence]) -> list[Evidence]:
+        values = _flatten(evidence)
+        if not self._is_multi_session():
+            return values
+        # Already atomic values retain runtime locators needed by expand_scope().
+        if all(len(item.fact_ids) == 1 for item in values):
+            return _dedupe_evidence(values)
+        # union preserves canonical IDs, but deliberately has no single subject/time.
+        fact_ids = list(dict.fromkeys(fid for item in values for fid in item.fact_ids))
+        return self._call_facts(fact_ids) if fact_ids else values
+
     def where(self, evidence: Evidence | list[Evidence], start: str | None = None, end: str | None = None) -> list[Evidence]:
         output = []
-        for item in _flatten(evidence):
+        multi = self._is_multi_session()
+        for item in self._operator_values(evidence):
+            if multi:
+                facts = getattr(self, "_facts_by_id", {})
+                fact = facts.get(item.fact_ids[0], {}) if len(item.fact_ids) == 1 else {}
+                fact = {**item.metadata, **fact}
+                keep, reason = time_decision(fact, self.retrieval_bundle.get("question", ""), start, end)
+                if keep:
+                    output.append(_annotate_evidence(item, time_filter={"start": start, "end": end, "decision": reason}))
+                continue
             current = _as_date(item.metadata.get("normalized_time"))
             if start and current < _as_date(start):
                 continue
@@ -477,7 +541,7 @@ class MemorySDK:
         return merge_evidence(merged, value=matches, rule=f"join_on_{on}")
 
     def aggregate(self, evidence: Evidence | list[Evidence], operation: str = "count") -> Evidence:
-        values = _flatten(evidence)
+        values = self._operator_values(evidence)
         if operation != "count":
             raise ValueError(f"Unsupported aggregate operation: {operation}")
         return merge_evidence(values, value=len(values), rule="aggregate_count")
